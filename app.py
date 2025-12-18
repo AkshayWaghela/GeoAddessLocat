@@ -5,17 +5,18 @@ from geopy.extra.rate_limiter import RateLimiter
 from streamlit_folium import st_folium
 import folium
 
-# --------------------
+# ----------------------
 # Setup
-# --------------------
-st.set_page_config(page_title="Lat Long Address Finder", layout="wide")
+# ----------------------
+st.set_page_config(page_title="Lat Long Finder", layout="wide")
 
-geolocator = Nominatim(user_agent="latlon_pro_app")
+geolocator = Nominatim(user_agent="latlon_full_input_app")
 reverse = RateLimiter(geolocator.reverse, min_delay_seconds=1)
 
-# --------------------
+# ----------------------
 # Core function
-# --------------------
+# ----------------------
+@st.cache_data(show_spinner=False)
 def get_address(lat, lon):
     location = reverse((lat, lon), zoom=18, addressdetails=True)
     if not location:
@@ -31,75 +32,65 @@ def get_address(lat, lon):
         "block": addr.get("subdistrict"),
         "city": addr.get("city") or addr.get("town"),
         "village": addr.get("village") or addr.get("hamlet") or addr.get("suburb"),
+        "road": addr.get("road"),
         "full_address": location.address
     }
 
-# --------------------
-# UI Tabs
-# --------------------
-tab1, tab2 = st.tabs(["🗺️ Map Click", "📦 Bulk Upload"])
+# ----------------------
+# UI
+# ----------------------
+st.title("📍 Latitude / Longitude → Address Finder")
 
-# ====================
-# TAB 1 — MAP CLICK
-# ====================
-with tab1:
-    st.subheader("Click on Map to Get Address")
+col1, col2 = st.columns(2)
 
-    m = folium.Map(location=[22.0, 78.0], zoom_start=5)
-    m.add_child(folium.LatLngPopup())
+with col1:
+    st.subheader("✍️ Manual Entry")
+    lat_input = st.number_input("Latitude", value=28.6139, format="%.6f")
+    lon_input = st.number_input("Longitude", value=77.2090, format="%.6f")
 
-    map_data = st_folium(m, height=450, width=700)
+with col2:
+    st.subheader("🎚️ Slider Control")
+    lat_slider = st.slider("Latitude Slider", 8.0, 37.0, lat_input, step=0.0001)
+    lon_slider = st.slider("Longitude Slider", 68.0, 97.0, lon_input, step=0.0001)
 
-    if map_data and map_data.get("last_clicked"):
-        lat = map_data["last_clicked"]["lat"]
-        lon = map_data["last_clicked"]["lng"]
+# Use slider values as final (sync logic)
+lat = lat_slider
+lon = lon_slider
 
-        if st.button("Get Address from Map"):
+if st.button("🔍 Get Address"):
+    with st.spinner("Fetching address..."):
+        result = get_address(lat, lon)
+        if result:
+            st.json(result)
+
+            df = pd.DataFrame([result])
+            st.download_button(
+                "⬇️ Download CSV",
+                df.to_csv(index=False),
+                "location.csv",
+                "text/csv"
+            )
+        else:
+            st.error("No address found")
+
+# ----------------------
+# Optional Map Click
+# ----------------------
+st.divider()
+st.subheader("🗺️ Map Click (Optional)")
+
+m = folium.Map(location=[lat, lon], zoom_start=10)
+m.add_child(folium.LatLngPopup())
+map_data = st_folium(m, height=400)
+
+if map_data and map_data.get("last_clicked"):
+    lat = map_data["last_clicked"]["lat"]
+    lon = map_data["last_clicked"]["lng"]
+
+    st.info(f"Selected from map: {lat}, {lon}")
+
+    if st.button("📍 Get Address from Map"):
+        with st.spinner("Fetching address..."):
             result = get_address(lat, lon)
             if result:
                 st.json(result)
-
-                df_single = pd.DataFrame([result])
-                st.download_button(
-                    "⬇️ Download CSV",
-                    df_single.to_csv(index=False),
-                    "location.csv",
-                    "text/csv"
-                )
-            else:
-                st.error("No address found")
-
-# ====================
-# TAB 2 — BULK UPLOAD
-# ====================
-with tab2:
-    st.subheader("Upload CSV with Latitude & Longitude")
-
-    st.write("CSV format: `latitude, longitude`")
-
-    uploaded_file = st.file_uploader("Upload CSV", type=["csv"])
-
-    if uploaded_file:
-        df = pd.read_csv(uploaded_file)
-
-        if not {"latitude", "longitude"}.issubset(df.columns):
-            st.error("CSV must contain latitude and longitude columns")
-        else:
-            results = []
-
-            if st.button("Process Bulk Locations"):
-                with st.spinner("Processing... (1 sec per row)"):
-                    for _, row in df.iterrows():
-                        res = get_address(row["latitude"], row["longitude"])
-                        if res:
-                            results.append(res)
-
-                out_df = pd.DataFrame(results)
-                st.dataframe(out_df)
-
-                st.download_button(
-                    "⬇️ Download Results CSV",
-                    out_df.to_csv(index=False),
-                    "bulk_locations.csv",
-                    "text/csv"
-                )
